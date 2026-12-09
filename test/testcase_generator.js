@@ -2926,6 +2926,115 @@ const testCases = [
         </xsl:template>
     </xsl:stylesheet>`,
   },
+  {
+    name: 'ShadowDOMPolyfill compatibility on HTML document',
+    html: `
+        <!DOCTYPE html>
+        <body>
+        {{SCRIPT_INJECTION_LOCATION}}
+        <div id="target">INIT</div>
+        <script>
+        ${UTILITIES}
+        try {
+            const ownFnProps = Object.getOwnPropertyNames(document).filter((k) => typeof document[k] === 'function');
+            if (ownFnProps.length > 0) {
+                setResult(false, 'own function properties on document: ' + ownFnProps.join(', '));
+            } else {
+                // Minimal simulation of webcomponents.js v0.7.24 ShadowDOMPolyfill + ShadowCSS.
+                function WrappedDocument(impl) { this.__impl__ = impl; }
+                function WrappedNode(impl) { this.__impl__ = impl; }
+                WrappedNode.prototype.appendChild = function (childWrapper) {
+                    return this.__impl__.appendChild(childWrapper.__impl__);
+                };
+
+                for (const name of ['createElement', 'createElementNS', 'createTextNode']) {
+                    const original = document[name];
+                    WrappedDocument.prototype[name] = function (...args) {
+                        return new WrappedNode(original.apply(this.__impl__, args));
+                    };
+                }
+
+                const docProto = (window.HTMLDocument || window.Document).prototype;
+                for (const name of ['createElement', 'createElementNS', 'createTextNode']) {
+                    docProto[name] = function (...args) {
+                        return new WrappedDocument(this)[name](...args);
+                    };
+                }
+
+                const style = document.createElement('style');
+                const text = document.createTextNode('style { display: none !important; }\\n');
+                style.appendChild(text);
+
+                setResult(style instanceof WrappedNode && style.__impl__.tagName === 'STYLE');
+            }
+        } catch (e) {
+            setResult(false, e.message || String(e));
+        }
+        </script>
+        </body>`,
+  },
+  {
+    name: 'ShadowDOMPolyfill compatibility on XML document',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+        <?xml-stylesheet type="text/xsl" href="{{XSL_HREF}}"?>
+        <document>
+            {{SCRIPT_INJECTION_LOCATION}}
+            INIT
+        </document>`,
+    xsl: `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+        <xsl:output method="html"/>
+        <xsl:template match="/">
+            <body>
+                <div id="target" style="color:red">INIT</div>
+                <script>
+                    const target = document.getElementById('target');
+                    try {
+                        const ownFnProps = Object.getOwnPropertyNames(document).filter((k) =&gt; typeof document[k] === 'function');
+                        if (ownFnProps.length &gt; 0) {
+                            target.textContent = 'FAIL: own function properties on document: ' + ownFnProps.join(', ');
+                        } else {
+                            function WrappedDocument(impl) { this.__impl__ = impl; }
+                            function WrappedNode(impl) { this.__impl__ = impl; }
+                            WrappedNode.prototype.appendChild = function (childWrapper) {
+                                return this.__impl__.appendChild(childWrapper.__impl__);
+                            };
+
+                            for (const name of ['createElement', 'createElementNS', 'createTextNode']) {
+                                const original = document[name];
+                                WrappedDocument.prototype[name] = function (...args) {
+                                    return new WrappedNode(original.apply(this.__impl__, args));
+                                };
+                            }
+
+                            const docProto = Object.getPrototypeOf(document);
+                            for (const name of ['createElement', 'createElementNS', 'createTextNode']) {
+                                docProto[name] = function (...args) {
+                                    return new WrappedDocument(this)[name](...args);
+                                };
+                            }
+
+                            const style = document.createElement('style');
+                            const text = document.createTextNode('style { display: none !important; }\\n');
+                            style.appendChild(text);
+
+                            const ok = style instanceof WrappedNode &amp;&amp;
+                                style.__impl__.namespaceURI === 'http://www.w3.org/1999/xhtml' &amp;&amp;
+                                style.__impl__.tagName === 'STYLE';
+                            if (ok) {
+                                target.style.color = 'green';
+                                target.textContent = 'PASS';
+                            } else {
+                                target.textContent = 'FAIL: unexpected style element';
+                            }
+                        }
+                    } catch (e) {
+                        target.textContent = 'FAIL: ' + (e.message || String(e));
+                    }
+                </script>
+            </body>
+        </xsl:template>
+    </xsl:stylesheet>`,
+  },
 ];
 
 const fs = require('fs');

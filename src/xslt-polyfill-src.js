@@ -1069,32 +1069,33 @@
       })();
     }
 
-    // If we're polyfilling, we need to patch `Document.prototype.createElement()`,
-    // because that will create XML elements in the (still) XML document.
-    //
-    // NOTE: this patch (and the ones below) must apply *only* to the document
-    // being polyfilled, not to other XML documents (e.g. from
-    // `document.implementation.createDocument()`), which must
-    // keep case-sensitive, null-namespace XML behavior.
-    const _polyfilledDocument = isXml ? document : null;
-    const _originalCreateElement = Document.prototype.createElement;
-    const _originalCreateElementNS = Document.prototype.createElementNS;
-
-    function patchedCreateElement(tagName, options) {
-      if (this === _polyfilledDocument) {
-        const el = _originalCreateElementNS.call(this, 'http://www.w3.org/1999/xhtml', String(tagName).toLowerCase(), options);
-        if (options && options.is) {
-          el.setAttribute('is', options.is);
-        }
-        return el;
-      }
-      return _originalCreateElement.apply(this, arguments);
-    }
-
-    Document.prototype.createElement = patchedCreateElement;
-    document.createElement = patchedCreateElement;
-
     if (isXml) {
+      // If we're polyfilling an XML document, we need to patch
+      // `Document.prototype.createElement()`, because that will create XML
+      // elements in the (still) XML document. Patch only `Document.prototype`
+      // (never as an own property on `document`) so overrides on
+      // `HTMLDocument.prototype` / `XMLDocument.prototype` (e.g.
+      // `webcomponents.js` `ShadowDOMPolyfill`) are not shadowed.
+      //
+      // NOTE: this patch (and the ones below) must apply *only* to the document
+      // being polyfilled, not to other XML documents (e.g. from
+      // `document.implementation.createDocument()`), which must
+      // keep case-sensitive, null-namespace XML behavior.
+      const _polyfilledDocument = document;
+      const _originalCreateElement = Document.prototype.createElement;
+      const _originalCreateElementNS = Document.prototype.createElementNS;
+
+      Document.prototype.createElement = function patchedCreateElement(tagName, options) {
+        if (this === _polyfilledDocument) {
+          const el = _originalCreateElementNS.call(this, 'http://www.w3.org/1999/xhtml', String(tagName).toLowerCase(), options);
+          if (options && options.is) {
+            el.setAttribute('is', options.is);
+          }
+          return el;
+        }
+        return _originalCreateElement.apply(this, arguments);
+      };
+
       const originalTagName = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName').get;
       Object.defineProperty(Element.prototype, 'tagName', {
         get() {
