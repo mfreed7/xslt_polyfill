@@ -206,11 +206,13 @@
     setPolyfillSpinner(currentSpinnerText);
   }
 
-  // Whether the current document is an XML document (including XHTML). Don't
-  // use `document instanceof XMLDocument`: in Gecko, application/xhtml+xml
-  // documents are HTMLDocuments.
-  const type = getOn(document, 'contentType');
-  const isXml = type === "text/xml" || type === "application/xml" || type.endsWith("+xml");
+  // Don't use `document instanceof XMLDocument`: in Gecko,
+  // application/xhtml+xml documents are HTMLDocuments.
+  function isXmlDocument(doc) {
+    const type = getOn(doc, 'contentType');
+    return type === 'text/xml' || type === 'application/xml' || type.endsWith('+xml');
+  }
+  const isXml = isXmlDocument(document);
 
   function isNativeXsltSupported() {
     let nativeSupported = hasWindowOption('XSLTProcessor') && window.XSLTProcessor.toString().includes('native code');
@@ -698,13 +700,15 @@
             fragment.append(content);
             return fragment;
           case 'application/xml': {
+            // Keep the legacy HTML-page fallback only for HTML-owned fragments.
+            const useHtmlFallback = !isXml && !isXmlDocument(document);
             // It's legal for XML content to contain multiple sibling root
             // elements in transformToFragment, so wrap the content in one.
             const fakeRoot = `rootelementforparsing`;
-            const ns = !isXml ? ` xmlns="http://www.w3.org/1999/xhtml"` : '';
+            const ns = useHtmlFallback ? ` xmlns="http://www.w3.org/1999/xhtml"` : '';
             const doc = new DOMParser().parseFromString(`<${fakeRoot}${ns}>${content}</${fakeRoot}>`, mimeType);
             const rootNode = callOn(doc, 'querySelector', fakeRoot);
-            if (!isXml) {
+            if (useHtmlFallback) {
               lowercaseHtmlAttributes(rootNode);
             }
             fragment.append(...getOn(rootNode, 'childNodes'));
