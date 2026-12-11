@@ -56,6 +56,15 @@
   const callOn = (node, name, ...args) => Reflect.apply(findMember(node, name).value, node, args);
   const getOn = (node, name) => Reflect.apply(findMember(node, name).get, node, []);
   const setOn = (node, name, value) => Reflect.apply(findMember(node, name).set, node, [value]);
+  // Moves all of `source`'s children to the end of `target`, one at a time.
+  // `target.append(...childNodes)` would pass each child as an argument, which
+  // throws "RangeError: Maximum call stack size exceeded" for large outputs.
+  function moveChildNodes(source, target) {
+    let child;
+    while ((child = getOn(source, 'firstChild'))) {
+      callOn(target, 'appendChild', child);
+    }
+  }
   const templateContentOf = bindCall(Object.getOwnPropertyDescriptor(HTMLTemplateElement.prototype, 'content').get);
   const originalInnerHTML = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
   // Scripts in the transformed output run before the polyfill dispatches its
@@ -707,7 +716,7 @@
             if (!isXml) {
               lowercaseHtmlAttributes(rootNode);
             }
-            fragment.append(...getOn(rootNode, 'childNodes'));
+            moveChildNodes(rootNode, fragment);
             resetEventHandlers(fragment);
             return fragment;
           }
@@ -720,11 +729,11 @@
             const head = html && getOn(html, 'firstElementChild');
             const body = head && getOn(head, 'nextElementSibling');
             if (head) {
-              fragment.append(...getOn(head, 'childNodes'));
+              moveChildNodes(head, fragment);
               callOn(head, 'remove');
             }
             if (body) {
-              fragment.append(...getOn(body, 'childNodes'));
+              moveChildNodes(body, fragment);
               callOn(body, 'remove');
             }
             if (html) {

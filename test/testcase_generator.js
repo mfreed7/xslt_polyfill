@@ -1992,6 +1992,43 @@ const testCases = [
         </body>`,
   },
   {
+    name: 'transformToFragment with a large output',
+    html: `
+        <!DOCTYPE html>
+        <body>
+        {{SCRIPT_INJECTION_LOCATION}}
+        <div id="target" style="color:red">INIT</div>
+        <script>
+        ${UTILITIES}
+        window.onload = () => {
+            // More children than fit in the arguments of a single call.
+            const count = 200000;
+            const xml = '<report>' + '<line/>'.repeat(count) + '</report>';
+            const failures = [];
+            for (const method of ['html', 'xml']) {
+                const xsl = \`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                    <xsl:output method="\${method}"/>
+                    <xsl:template match="/">
+                        <xsl:for-each select="report/line"><br/></xsl:for-each>
+                    </xsl:template>
+                    </xsl:stylesheet>\`;
+                try {
+                    const {xsltProcessor, xmlDoc} = initProcessor(xml, xsl);
+                    const fragment = xsltProcessor.transformToFragment(xmlDoc, document);
+                    const brs = fragment.querySelectorAll('br').length;
+                    if (brs !== count) {
+                        failures.push(method + ': ' + brs + ' br elements');
+                    }
+                } catch (e) {
+                    failures.push(method + ': ' + e);
+                }
+            }
+            setResult(failures.length === 0, failures.join('; '));
+        };
+        </script>
+        </body>`,
+  },
+  {
     name: 'Named forms exposed on document',
     xml: `<?xml version="1.0" encoding="UTF-8"?>
         <?xml-stylesheet type="text/xsl" href="{{XSL_HREF}}"?>
