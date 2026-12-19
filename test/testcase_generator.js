@@ -3074,6 +3074,14 @@ if (!fs.existsSync(outputDir)) {
   fs.mkdirSync(outputDir);
 }
 
+const distWasmPath = path.join(__dirname, '..', 'dist', 'xslt-wasm.js');
+const transformSrcPath = path.join(__dirname, '..', 'src', 'transform.c');
+if (!fs.existsSync(distWasmPath)) {
+  console.warn('Warning: dist/xslt-wasm.js is missing; run "npm run build" before running source-mode tests.');
+} else if (fs.existsSync(transformSrcPath) && fs.statSync(distWasmPath).mtimeMs < fs.statSync(transformSrcPath).mtimeMs) {
+  console.warn('Warning: dist/xslt-wasm.js is older than src/transform.c; run "npm run build" before running source-mode tests.');
+}
+
 // Appended to the URLs of the polyfill scripts and stylesheets in the generated
 // files, so that the browser doesn't use stale cached copies of them after the
 // test files are regenerated. (Servers often send no caching headers, so the

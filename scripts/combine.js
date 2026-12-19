@@ -8,6 +8,7 @@ const buildDir = path.join(baseDir, 'dist');
 const wasmFile = path.join(buildDir, isDebug ? 'xslt-wasm-debug.js' : 'xslt-wasm.js');
 const nowasmJsFile = path.join(buildDir, isDebug ? 'xslt-polyfill-debug.js' : 'xslt-polyfill.js');
 const nowasmWasmFile = path.join(buildDir, isDebug ? 'xslt-polyfill-debug.wasm' : 'xslt-polyfill.wasm');
+const transformSrc = path.join(baseDir, 'src', 'transform.c');
 const polyfillSrc = path.join(baseDir, 'src', 'xslt-polyfill-src.js');
 const outputFile = path.join(baseDir, 'xslt-polyfill.min.js');
 const nowasmOutputFile = path.join(baseDir, 'xslt-polyfill.nowasm.min.js');
@@ -15,8 +16,23 @@ const wasmOutputFile = path.join(baseDir, 'xslt-polyfill.wasm');
 const copyrightFile = path.join(baseDir, 'COPYRIGHT');
 const { version } = require('../package.json');
 
+function assertFreshWasmOutput(filePath) {
+    const buildCmd = isDebug ? 'make DEBUG=1' : 'npm run build:wasm';
+    if (!fs.existsSync(filePath)) {
+        throw new Error(`Missing ${path.relative(baseDir, filePath)}; run "${buildCmd}" first.`);
+    }
+    if (fs.existsSync(transformSrc) && fs.statSync(filePath).mtimeMs < fs.statSync(transformSrc).mtimeMs) {
+        throw new Error(
+            `${path.relative(baseDir, filePath)} is older than src/transform.c; run "${buildCmd}" first.`
+        );
+    }
+}
+
 async function build() {
     console.log('--- Building in ' + (isDebug ? 'DEBUG' : 'RELEASE') + ' mode (v' + version + ') ---');
+    assertFreshWasmOutput(wasmFile);
+    assertFreshWasmOutput(nowasmJsFile);
+    assertFreshWasmOutput(nowasmWasmFile);
     const wasmContent = fs.readFileSync(wasmFile, 'utf8');
     let polyfillContent = fs.readFileSync(polyfillSrc, 'utf8');
     const versionRegex = /const xsltPolyfillVersion = '[^']*';/;

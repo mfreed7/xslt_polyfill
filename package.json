@@ -30,7 +30,7 @@
     "build:wasm": "make",
     "build:js": "node scripts/combine.js",
     "build": "npm run build:wasm && npm run build:js",
-    "prepublishOnly": "npm run build:js",
+    "prepublishOnly": "npm run build",
     "clean": "make clean",
     "clean:all": "make clean-libs"
   },
