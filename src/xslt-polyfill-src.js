@@ -674,6 +674,96 @@
       }
     }
 
+    // Parses XML content by wrapping it in a synthetic root element so multiple
+    // root elements, bare text, or empty output are accepted. Any prolog XML
+    // declaration or <!DOCTYPE ...> declaration is hoisted before the wrapper
+    // element (where XML allows it), while comments and other processing
+    // instructions stay inside the wrapper so they are preserved.
+    function parseXmlInFakeRoot(xml, mimeType, fakeRootAttrs = '') {
+      const fakeRoot = 'rootelementforparsing';
+      const isXmlSpace = (ch) => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+      const skipNewline = (pos) => {
+        if (xml[pos] === '\r' && xml[pos + 1] === '\n') return pos + 2;
+        if (xml[pos] === '\n') return pos + 1;
+        return pos;
+      };
+      let prolog = '';
+      let body = '';
+      let i = xml.charCodeAt(0) === 0xfeff ? 1 : 0;
+      const len = xml.length;
+
+      if (xml.startsWith('<?xml', i) && isXmlSpace(xml[i + 5])) {
+        const end = xml.indexOf('?>', i + 5);
+        if (end !== -1) {
+          const declEnd = skipNewline(end + 2);
+          prolog += xml.slice(i, declEnd);
+          i = declEnd;
+        }
+      }
+
+      let contentStart = i;
+      while (i < len) {
+        if (isXmlSpace(xml[i])) {
+          i++;
+        } else if (xml.startsWith('<!--', i)) {
+          const end = xml.indexOf('-->', i + 4);
+          if (end === -1) break;
+          i = end + 3;
+        } else if (xml.startsWith('<?', i)) {
+          const end = xml.indexOf('?>', i + 2);
+          if (end === -1) break;
+          i = end + 2;
+        } else if (xml.startsWith('<!DOCTYPE', i) && isXmlSpace(xml[i + 9])) {
+          const doctypeStart = i;
+          i += 9;
+          let inSubset = false;
+          let doctypeEnd = -1;
+          while (i < len) {
+            const c = xml[i];
+            if (c === '"' || c === "'") {
+              const closeQuote = xml.indexOf(c, i + 1);
+              if (closeQuote === -1) break;
+              i = closeQuote + 1;
+            } else if (inSubset && xml.startsWith('<!--', i)) {
+              const end = xml.indexOf('-->', i + 4);
+              if (end === -1) break;
+              i = end + 3;
+            } else if (inSubset && xml.startsWith('<?', i)) {
+              const end = xml.indexOf('?>', i + 2);
+              if (end === -1) break;
+              i = end + 2;
+            } else if (c === '[' && !inSubset) {
+              inSubset = true;
+              i++;
+            } else if (c === ']' && inSubset) {
+              inSubset = false;
+              i++;
+            } else if (c === '>' && !inSubset) {
+              doctypeEnd = skipNewline(i + 1);
+              break;
+            } else {
+              i++;
+            }
+          }
+          if (doctypeEnd !== -1) {
+            body += xml.slice(contentStart, doctypeStart);
+            prolog += xml.slice(doctypeStart, doctypeEnd);
+            contentStart = doctypeEnd;
+          }
+          break;
+        } else {
+          break;
+        }
+      }
+
+      body += xml.slice(contentStart);
+      const doc = new DOMParser().parseFromString(
+        `${prolog}<${fakeRoot}${fakeRootAttrs}>${body}</${fakeRoot}>`,
+        mimeType,
+      );
+      return { doc, root: callOn(doc, 'querySelector', fakeRoot) };
+    }
+
     class XSLTProcessor {
       #stylesheetText = null;
       #parameters = new Map();
@@ -734,12 +824,15 @@
             fragment.append(content);
             return fragment;
           case 'application/xml': {
-            // It's legal for XML content to contain multiple sibling root
-            // elements in transformToFragment, so wrap the content in one.
-            const fakeRoot = `rootelementforparsing`;
-            const doc = new DOMParser().parseFromString(`<${fakeRoot}>${content}</${fakeRoot}>`, mimeType);
-            const rootNode = callOn(doc, 'querySelector', fakeRoot);
-            moveChildNodes(rootNode, fragment);
+            const { doc, root } = parseXmlInFakeRoot(content, mimeType);
+            if (root) {
+              moveChildNodes(root, fragment);
+            } else {
+              const docEl = getOn(doc, 'documentElement');
+              if (docEl) {
+                appendChildOn(fragment, docEl);
+              }
+            }
             resetEventHandlers(fragment);
             return fragment;
           }
@@ -957,12 +1050,11 @@
       // First parse the document and move content to a fragment.
       let root, parsedDoc;
       if (mimeType === 'application/xml' && !isXml) {
-        const fakeRoot = `rootelementforparsing`;
-        parsedDoc = new DOMParser().parseFromString(
-          `<${fakeRoot} xmlns="http://www.w3.org/1999/xhtml">${htmlString}</${fakeRoot}>`,
+        ({ doc: parsedDoc, root } = parseXmlInFakeRoot(
+          htmlString,
           mimeType,
-        );
-        root = callOn(parsedDoc, 'querySelector', fakeRoot);
+          ' xmlns="http://www.w3.org/1999/xhtml"',
+        ));
         lowercaseHtmlAttributes(root);
       } else {
         parsedDoc = new DOMParser().parseFromString(htmlString, mimeType || 'text/html');

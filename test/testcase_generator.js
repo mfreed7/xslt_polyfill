@@ -3190,6 +3190,138 @@ const testCases = [
         </xsl:template>
     </xsl:stylesheet>`,
   },
+  {
+    name: 'transformToFragment with XML DOCTYPE',
+    html: `
+        <!DOCTYPE html>
+        <body>
+        {{SCRIPT_INJECTION_LOCATION}}
+        <div id="target" style="color:red">INIT</div>
+        <script>
+        ${UTILITIES}
+        window.onload = () => {
+            const xml = '<root><msg>Hello</msg></root>';
+            const cases = [
+                {
+                    label: 'doctype-system',
+                    output: 'method="xml" doctype-system="about:legacy-compat"',
+                    body: '<html><body><p><xsl:value-of select="root/msg"/></p></body></html>',
+                    expectedInnerHTML: '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hello</p></body></html>',
+                    expectDocDoctype: true,
+                },
+                {
+                    label: 'doctype-public + doctype-system + indent',
+                    output: 'method="xml" indent="yes" omit-xml-declaration="yes" doctype-public="-//W3C/DTD XHTML 1.0 Strict//EN" doctype-system="http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"',
+                    body: '<html><body><p><xsl:value-of select="root/msg"/></p></body></html>',
+                    expectedFlat: '<htmlxmlns="http://www.w3.org/1999/xhtml"><body><p>Hello</p></body></html>',
+                    expectDocDoctype: true,
+                },
+                {
+                    label: 'doctype-public only',
+                    output: 'method="xml" doctype-public="-//Example//DTD Test//EN"',
+                    body: '<html><body><p><xsl:value-of select="root/msg"/></p></body></html>',
+                    expectedInnerHTML: '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hello</p></body></html>',
+                    expectDocDoctype: true,
+                },
+                {
+                    label: 'multiple roots with doctype',
+                    output: 'method="xml" doctype-system="about:legacy-compat"',
+                    body: '<div>one</div><div>two</div>',
+                    expectedInnerHTML: '<div xmlns="http://www.w3.org/1999/xhtml">one</div><div xmlns="http://www.w3.org/1999/xhtml">two</div>',
+                },
+                {
+                    label: 'leading comment and > in system id',
+                    output: 'method="xml" doctype-system="http://example.com/a&gt;b.dtd"',
+                    body: '<xsl:comment>lead</xsl:comment><div><xsl:value-of select="root/msg"/></div>',
+                    expectedFlat: 'lead<divxmlns="http://www.w3.org/1999/xhtml">Hello</div>',
+                    expectLeadingComment: 'lead',
+                },
+                {
+                    label: 'indent=no with doctype-system',
+                    output: 'method="xml" indent="no" doctype-system="about:legacy-compat"',
+                    body: '<div><xsl:value-of select="root/msg"/></div>',
+                    expectedInnerHTML: '<div xmlns="http://www.w3.org/1999/xhtml">Hello</div>',
+                },
+                {
+                    label: 'DOCTYPE inside comment is untouched',
+                    output: 'method="xml"',
+                    body: '<xsl:comment>&lt;!DOCTYPE html&gt;</xsl:comment><div><xsl:value-of select="root/msg"/></div>',
+                    expectedFlat: '<!DOCTYPEhtml><divxmlns="http://www.w3.org/1999/xhtml">Hello</div>',
+                    expectLeadingComment: '<!DOCTYPE html>',
+                },
+            ];
+            const failures = [];
+            for (const c of cases) {
+                const xsl = \`<?xml version="1.0"?>
+                    <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                                    xmlns="http://www.w3.org/1999/xhtml">
+                        <xsl:output \${c.output}/>
+                        <xsl:template match="/">\${c.body}</xsl:template>
+                    </xsl:stylesheet>\`;
+                const {xsltProcessor, xmlDoc} = initProcessor(xml, xsl);
+                const fragment = xsltProcessor.transformToFragment(xmlDoc, document);
+                if (!fragment) {
+                    failures.push(c.label + ': null fragment');
+                    continue;
+                }
+                if (fragment.querySelector('parsererror')) {
+                    failures.push(c.label + ': parsererror');
+                    continue;
+                }
+                if (Array.from(fragment.childNodes).some((n) => n.nodeType === Node.DOCUMENT_TYPE_NODE)) {
+                    failures.push(c.label + ': unexpected doctype in fragment');
+                    continue;
+                }
+                if (c.expectLeadingComment !== undefined) {
+                    if (fragment.firstChild?.nodeType !== Node.COMMENT_NODE ||
+                        fragment.firstChild.data !== c.expectLeadingComment) {
+                        failures.push(c.label + ': missing leading comment');
+                    }
+                } else if (fragment.firstChild?.nodeType !== Node.ELEMENT_NODE) {
+                    failures.push(c.label + ': unexpected firstChild nodeType=' + fragment.firstChild?.nodeType);
+                }
+                if (c.expectedInnerHTML !== undefined) {
+                    const div = document.createElement('div');
+                    div.appendChild(fragment.cloneNode(true));
+                    if (div.innerHTML !== c.expectedInnerHTML) {
+                        failures.push(c.label + ': got ' + JSON.stringify(div.innerHTML));
+                    }
+                }
+                if (c.expectedFlat !== undefined) {
+                    const flat = toFlatString(fragment);
+                    if (flat !== c.expectedFlat) {
+                        failures.push(c.label + ': got flat ' + flat);
+                    }
+                }
+                if (c.expectDocDoctype) {
+                    const doc = xsltProcessor.transformToDocument(xmlDoc);
+                    if (!doc || !doc.doctype || doc.querySelector('parsererror')) {
+                        failures.push(c.label + ': transformToDocument missing doctype or parsererror');
+                    }
+                }
+            }
+            // Also verify XML owner document target.
+            {
+                const xsl = \`<?xml version="1.0"?>
+                    <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                        <xsl:output method="xml" doctype-system="about:legacy-compat"/>
+                        <xsl:template match="/"><out><xsl:value-of select="root/msg"/></out></xsl:template>
+                    </xsl:stylesheet>\`;
+                const {xsltProcessor, xmlDoc} = initProcessor(xml, xsl);
+                const xmlOwner = document.implementation.createDocument(null, null, null);
+                const fragment = xsltProcessor.transformToFragment(xmlDoc, xmlOwner);
+                if (!fragment || fragment.querySelector('parsererror') ||
+                    fragment.firstChild?.localName !== 'out' ||
+                    fragment.firstChild?.ownerDocument !== xmlOwner ||
+                    fragment.firstChild?.textContent !== 'Hello') {
+                    failures.push('xml owner: unexpected fragment');
+                }
+            }
+            setResult(failures.length === 0, failures.join('; '));
+        };
+        </script>
+        </body>`,
+  },
 ];
 
 const fs = require('fs');
