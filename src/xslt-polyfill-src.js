@@ -105,7 +105,7 @@
     return embedderOptions ? name in embedderOptions : hasWindowOption(name);
   }
   window.xsltPolyfillInstalled = true;
-  const xsltPolyfillVersion = '1.0.38';
+  const xsltPolyfillVersion = '1.0.40';
   window.xsltPolyfillVersion = xsltPolyfillVersion;
   let polyfillReadyPromiseResolve;
   let polyfillReadyPromiseReject;
@@ -215,11 +215,13 @@
     setPolyfillSpinner(currentSpinnerText);
   }
 
-  // Whether the current document is an XML document (including XHTML). Don't
-  // use `document instanceof XMLDocument`: in Gecko, application/xhtml+xml
-  // documents are HTMLDocuments.
-  const type = getOn(document, 'contentType');
-  const isXml = type === "text/xml" || type === "application/xml" || type.endsWith("+xml");
+  // Don't use `document instanceof XMLDocument`: in Gecko,
+  // application/xhtml+xml documents are HTMLDocuments.
+  function isXmlDocument(doc) {
+    const type = getOn(doc, 'contentType');
+    return type === 'text/xml' || type === 'application/xml' || type.endsWith('+xml');
+  }
+  const isXml = isXmlDocument(document);
 
   function isNativeXsltSupported() {
     let nativeSupported = hasWindowOption('XSLTProcessor') && window.XSLTProcessor.toString().includes('native code');
@@ -254,7 +256,11 @@
         return;
       }
       WasmModule = Module;
-      const args = ['transform', 'number', ['number', 'number', 'number', 'number', 'number', 'number', 'number']];
+      const args = [
+        'transform',
+        'number',
+        ['number', 'number', 'number', 'number', 'number', 'number', 'number', 'number'],
+      ];
       wasm_transform = Module.cwrap(...args, { async: false });
       wasm_transform_async = Module.cwrap(...args, { async: true });
       wasm_free = Module._free;
@@ -275,8 +281,16 @@
       wasmLoadStarted = true;
       // Emscripten builds the module on the object passed to the factory.
       // fetch_and_load_document (in transform.c) uses decodeXmlBytes and
-      // preprocessedStylesheets from it.
-      const moduleArg = { decodeXmlBytes, preprocessedStylesheets };
+      // preprocessedStylesheets from it. onRuntimeInitialized runs
+      // synchronously in the default build (-s WASM_ASYNC_COMPILATION=0),
+      // allowing synchronous XSLTProcessor methods to load Wasm on first use.
+      const moduleArg = {
+        decodeXmlBytes,
+        preprocessedStylesheets,
+        onRuntimeInitialized() {
+          initializeWasmModule(moduleArg);
+        },
+      };
       createXSLTTransformModule(moduleArg)
         .then(initializeWasmModule)
         .catch((err) => {
@@ -420,7 +434,15 @@
     const textEncoder = new TextEncoder();
     const textDecoder = new TextDecoder();
 
-    function transformXmlWithXslt(xmlContent, xsltContent, parameters, xsltUrl, allowAsync, buildPlainText) {
+    function transformXmlWithXslt(
+      xmlContent,
+      xsltContent,
+      parameters,
+      xsltUrl,
+      allowAsync,
+      buildPlainText,
+      defaultHtml = false,
+    ) {
       loadWasmModule();
       if (!wasm_transform || !WasmModule) {
         throw new Error(
@@ -532,6 +554,7 @@
           paramsPtr,
           xsltUrlPtr,
           mimeTypePtr,
+          defaultHtml ? 1 : 0,
         );
 
         if (!allowAsync && WasmModule.Asyncify && WasmModule.Asyncify.state === 1 /* Suspending */) {
@@ -700,6 +723,7 @@
           this.#stylesheetBaseUrl,
           /*allowAsync*/ false,
           /*buildPlainText*/ false,
+          /*defaultHtml*/ !isXmlDocument(document),
         );
         const fragment = callOn(document, 'createDocumentFragment');
         switch (mimeType) {
@@ -710,13 +734,9 @@
             // It's legal for XML content to contain multiple sibling root
             // elements in transformToFragment, so wrap the content in one.
             const fakeRoot = `rootelementforparsing`;
-            const ns = !isXml ? ` xmlns="http://www.w3.org/1999/xhtml"` : '';
-            const doc = new DOMParser().parseFromString(`<${fakeRoot}${ns}>${content}</${fakeRoot}>`, mimeType);
+            const doc = new DOMParser().parseFromString(`<${fakeRoot}>${content}</${fakeRoot}>`, mimeType);
             const rootNode = callOn(doc, 'querySelector', fakeRoot);
-            if (!isXml) {
-              lowercaseHtmlAttributes(rootNode);
-            }
-            moveChildNodes(rootNode, fragment);
+            fragment.append(...getOn(rootNode, 'childNodes'));
             resetEventHandlers(fragment);
             return fragment;
           }

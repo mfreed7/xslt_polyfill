@@ -974,7 +974,77 @@ const testCases = [
             const a = fragment.querySelector('a');
             const dataNameUpper = a.getAttribute('dataName');
             const dataNameLower = a.getAttribute('data-name');
-            setResult(dataNameUpper === 'uppercase attribute' && dataNameLower === 'some name', 'upper: ' + dataNameUpper + ', lower: ' + dataNameLower);
+            const namespace = a.namespaceURI;
+            setResult(namespace === 'http://www.w3.org/1999/xhtml' &&
+                dataNameUpper === 'uppercase attribute' && dataNameLower === 'some name',
+                'namespace: ' + namespace + ', upper: ' + dataNameUpper + ', lower: ' + dataNameLower);
+        };
+        </script>
+        </body>`,
+  },
+  {
+    name: 'transformToFragment preserves attribute case in an XML target',
+    html: `
+        <!DOCTYPE html>
+        <body>
+        {{SCRIPT_INJECTION_LOCATION}}
+        <div id="target" style="color:red">INIT</div>
+        <script>
+        window.onload = () => {
+            const xml = '<input/>';
+            const xsl = \`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:output method="xml" omit-xml-declaration="yes"/>
+                <xsl:template match="/">
+                    <field optionsXML="ok"><span xmlns="http://www.w3.org/1999/xhtml" optionsXML="ok"/></field>
+                </xsl:template>
+                </xsl:stylesheet>\`;
+            ${UTILITIES}
+            const {xsltProcessor, xmlDoc} = initProcessor(xml, xsl);
+            const target = document.implementation.createDocument(null, 'target', null);
+            const fragment = xsltProcessor.transformToFragment(xmlDoc, target);
+            const field = fragment.firstElementChild;
+            const child = field?.firstElementChild;
+            const preservesOptions = (element, namespace) =>
+                element?.namespaceURI === namespace &&
+                element.ownerDocument === target &&
+                element.attributes.getNamedItem('optionsXML')?.value === 'ok' &&
+                element.attributes.getNamedItem('optionsxml') === null;
+            const describe = (element) => element ?
+                element.namespaceURI + ' [' + element.getAttributeNames().join(', ') + ']' : 'missing';
+            setResult(fragment.ownerDocument === target &&
+                preservesOptions(field, null) &&
+                preservesOptions(child, 'http://www.w3.org/1999/xhtml'),
+                'field: ' + describe(field) + '; XHTML child: ' + describe(child));
+        };
+        </script>
+        </body>`,
+  },
+  {
+    name: 'transformToFragment explicit XML output preserves case in an HTML target',
+    html: `
+        <!DOCTYPE html>
+        <body>
+        {{SCRIPT_INJECTION_LOCATION}}
+        <div id="target" style="color:red">INIT</div>
+        <script>
+        window.onload = () => {
+            const xml = '<input/>';
+            const xsl = \`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:output method="xml"/>
+                <xsl:template match="/">
+                    <field optionsXML="ok"/>
+                </xsl:template>
+                </xsl:stylesheet>\`;
+            ${UTILITIES}
+            const {xsltProcessor, xmlDoc} = initProcessor(xml, xsl);
+            const fragment = xsltProcessor.transformToFragment(xmlDoc, document);
+            const field = fragment.firstElementChild;
+            setResult(
+                field?.namespaceURI === null &&
+                field.ownerDocument === document &&
+                field.attributes.getNamedItem('optionsXML')?.value === 'ok' &&
+                field.attributes.getNamedItem('optionsxml') === null,
+                field ? field.namespaceURI + ' [' + field.getAttributeNames().join(', ') + ']' : 'missing');
         };
         </script>
         </body>`,
@@ -2078,18 +2148,37 @@ const testCases = [
             (async () => {
                 if (window.xsltPolyfillReady) await window.xsltPolyfillReady();
                 const target = document.getElementById('target');
-                const xsl = new DOMParser().parseFromString('<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="xml"/><xsl:template match="/"><p>hi</p></xsl:template></xsl:stylesheet>', 'application/xml');
+                const xsl = new DOMParser().parseFromString('<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="xml"/><xsl:template match="/"><p optionsXML="ok">hi</p></xsl:template></xsl:stylesheet>', 'application/xml');
                 const processor = new XSLTProcessor();
                 processor.importStylesheet(xsl);
-                const fragment = processor.transformToFragment(new DOMParser().parseFromString('<x/>', 'application/xml'), document);
-                const el = fragment.firstElementChild;
-                // In an XML document (including XHTML), unprefixed elements in XML output have no namespace.
-                if (el && el.localName === 'p' && el.namespaceURI === null) {
-                    target.style.color = 'green';
-                    target.textContent = 'PASS';
-                } else {
-                    target.textContent = 'FAIL: ' + (el ? el.localName + ' in ' + el.namespaceURI : 'no element');
+                const source = new DOMParser().parseFromString('<x/>', 'application/xml');
+                const htmlOwner = document.implementation.createHTMLDocument('');
+                // Explicit XML output remains XML even for an HTML owner.
+                for (const owner of [document, htmlOwner]) {
+                    const fragment = processor.transformToFragment(source, owner);
+                    const el = fragment.firstElementChild;
+                    if (el?.localName !== 'p' || el.namespaceURI !== null || el.ownerDocument !== owner ||
+                        el.attributes.getNamedItem('optionsXML')?.value !== 'ok' ||
+                        el.attributes.getNamedItem('optionsxml') !== null) {
+                        target.textContent = 'FAIL: ' + owner.contentType + ': ' +
+                            (el ? el.namespaceURI + ' ' + el.outerHTML : 'no element');
+                        return;
+                    }
                 }
+                // Without <xsl:output method>, an HTML owner defaults to HTML output even from an XHTML page.
+                const defaultXsl = new DOMParser().parseFromString('<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"><p optionsXML="ok">hi</p></xsl:template></xsl:stylesheet>', 'application/xml');
+                const defaultProcessor = new XSLTProcessor();
+                defaultProcessor.importStylesheet(defaultXsl);
+                const htmlFrag = defaultProcessor.transformToFragment(source, htmlOwner);
+                const htmlEl = htmlFrag.firstElementChild;
+                if (htmlEl?.localName !== 'p' || htmlEl.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
+                    htmlEl.ownerDocument !== htmlOwner || htmlEl.getAttribute('optionsXML') !== 'ok') {
+                    target.textContent = 'FAIL default htmlOwner: ' +
+                        (htmlEl ? htmlEl.namespaceURI + ' [' + htmlEl.getAttributeNames().join(', ') + ']' : 'no element');
+                    return;
+                }
+                target.style.color = 'green';
+                target.textContent = 'PASS';
             })();
             //]]>
             </script>
@@ -3072,6 +3161,35 @@ const testCases = [
         </xsl:template>
     </xsl:stylesheet>`,
   },
+  {
+    name: 'CDATA merged with adjacent text nodes',
+    extraFiles: {
+      'CDATA_merged_with_adjacent_text_nodes_ext.xml':
+        '<ext>\n  <![CDATA[<p v="2"/>]]>\n</ext>',
+    },
+    xml: `<?xml version="1.0"?>
+        <?xml-stylesheet type="text/xsl" href="{{XSL_HREF}}"?>
+        <root>
+            {{SCRIPT_INJECTION_LOCATION}}
+            <raw>
+                <![CDATA[<param k="1"/>]]>
+            </raw>
+        </root>`,
+    xsl: `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+        <xsl:output method="html"/>
+        <xsl:template match="/">
+            <xsl:variable name="ext" select="document('./CDATA_merged_with_adjacent_text_nodes_ext.xml')/ext"/>
+            <xsl:choose>
+                <xsl:when test="count(/root/raw/text()) = 1 and normalize-space(/root/raw/text()) = '&lt;param k=&quot;1&quot;/&gt;' and count($ext/text()) = 1 and normalize-space($ext/text()) = '&lt;p v=&quot;2&quot;/&gt;'">
+                    <div id="target" style="color:green">PASS</div>
+                </xsl:when>
+                <xsl:otherwise>
+                    <div id="target" style="color:red">FAIL: count=<xsl:value-of select="count(/root/raw/text())"/> text=[<xsl:value-of select="normalize-space(/root/raw/text())"/>] extCount=<xsl:value-of select="count($ext/text())"/> extText=[<xsl:value-of select="normalize-space($ext/text())"/>]</div>
+                </xsl:otherwise>
+            </xsl:choose>
+        </xsl:template>
+    </xsl:stylesheet>`,
+  },
 ];
 
 const fs = require('fs');
@@ -3080,6 +3198,14 @@ const path = require('path');
 const outputDir = path.join(__dirname, 'generated');
 if (!fs.existsSync(outputDir)) {
   fs.mkdirSync(outputDir);
+}
+
+const distWasmPath = path.join(__dirname, '..', 'dist', 'xslt-wasm.js');
+const transformSrcPath = path.join(__dirname, '..', 'src', 'transform.c');
+if (!fs.existsSync(distWasmPath)) {
+  console.warn('Warning: dist/xslt-wasm.js is missing; run "npm run build" before running source-mode tests.');
+} else if (fs.existsSync(transformSrcPath) && fs.statSync(distWasmPath).mtimeMs < fs.statSync(transformSrcPath).mtimeMs) {
+  console.warn('Warning: dist/xslt-wasm.js is older than src/transform.c; run "npm run build" before running source-mode tests.');
 }
 
 // Appended to the URLs of the polyfill scripts and stylesheets in the generated

@@ -515,7 +515,7 @@ static xmlDocPtr docLoader(const xmlChar *URI, xmlDictPtr dict, int options,
       xmlDictReference(dict);
     }
     doc = xmlCtxtReadMemory(pctxt, content, strlen(content), url, "UTF-8",
-                            XML_PARSE_HUGE);
+                            XML_PARSE_HUGE | XML_PARSE_NOCDATA);
     xmlFreeParserCtxt(pctxt);
   }
   if (!doc) {
@@ -715,13 +715,16 @@ static void preserve_html_raw_text_elements(xmlDocPtr doc,
  * NULL. Example: ["param1", "'value1'", "param2", "'value2'", NULL]
  * @param out_mime_type A pointer to a buffer (at least 32 bytes) where the
  * output MIME type will be written.
+ * @param default_html If non-zero, default to HTML output when the stylesheet
+ * does not explicitly declare an <xsl:output method> (matching native
+ * transformToFragment for HTML target documents).
  * @return A pointer to a new string containing the transformed document, or
  * NULL on error.
  */
 EMSCRIPTEN_KEEPALIVE
 char *transform(const char *xml_content, int xml_len, const char *xslt_content,
                 int xslt_len, const char **params, const char *xslt_url,
-                char *out_mime_type) {
+                char *out_mime_type, int default_html) {
   xmlDocPtr xml_doc = NULL;
   xmlDocPtr xslt_doc = NULL;
   xsltStylesheetPtr xslt_sheet = NULL;
@@ -750,7 +753,10 @@ char *transform(const char *xml_content, int xml_len, const char *xslt_content,
   xsltSetGenericErrorFunc(NULL, buffer_generic_error);
 
   // Parse the input strings into libxml2 documents using their known length.
-  xml_doc = xmlReadMemory(xml_content, xml_len, "xml", "UTF-8", XML_PARSE_HUGE);
+  // XML_PARSE_NOCDATA merges CDATA sections into adjacent text nodes, matching
+  // the XPath 1.0 data model and native browser XSLT.
+  xml_doc = xmlReadMemory(xml_content, xml_len, "xml", "UTF-8",
+                          XML_PARSE_HUGE | XML_PARSE_NOCDATA);
   if (xml_doc == NULL) {
     printf("XSLT Transformation Error: Failed to parse XML document.\n");
     goto cleanup;
@@ -773,6 +779,16 @@ char *transform(const char *xml_content, int xml_len, const char *xslt_content,
     goto cleanup;
   }
   // No need to free xslt_doc separately from here on, it's owned by xslt_sheet.
+
+  // If targeting an HTML fragment and the stylesheet did not declare an output
+  // method, default to HTML output (matching Blink, WebKit, and Gecko).
+  if (default_html) {
+    const xmlChar *declared_method = NULL;
+    XSLT_GET_IMPORT_PTR(declared_method, xslt_sheet, method);
+    if (declared_method == NULL) {
+      xslt_sheet->method = xmlCharStrdup("html");
+    }
+  }
 
   // 1. Omit the XML declaration (e.g., <?xml version="1.0"?>) from the output.
   xslt_sheet->omitXmlDeclaration = 1;
