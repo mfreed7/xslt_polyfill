@@ -27,6 +27,9 @@
   // capture the member separately, like `templateContentOf()`.
   const bindCall = (fn) => Function.prototype.call.bind(fn);
   const nodeTypeOf = bindCall(Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType').get);
+  const firstChildOf = bindCall(Object.getOwnPropertyDescriptor(Node.prototype, 'firstChild').get);
+  const nextSiblingOf = bindCall(Object.getOwnPropertyDescriptor(Node.prototype, 'nextSibling').get);
+  const appendChildOn = bindCall(Node.prototype.appendChild);
   const interfacePrototypes = {
     1: Element.prototype,
     3: CharacterData.prototype,
@@ -61,8 +64,8 @@
   // throws "RangeError: Maximum call stack size exceeded" for large outputs.
   function moveChildNodes(source, target) {
     let child;
-    while ((child = getOn(source, 'firstChild'))) {
-      callOn(target, 'appendChild', child);
+    while ((child = firstChildOf(source))) {
+      appendChildOn(target, child);
     }
   }
   const templateContentOf = bindCall(Object.getOwnPropertyDescriptor(HTMLTemplateElement.prototype, 'content').get);
@@ -736,7 +739,7 @@
             const fakeRoot = `rootelementforparsing`;
             const doc = new DOMParser().parseFromString(`<${fakeRoot}>${content}</${fakeRoot}>`, mimeType);
             const rootNode = callOn(doc, 'querySelector', fakeRoot);
-            fragment.append(...getOn(rootNode, 'childNodes'));
+            moveChildNodes(rootNode, fragment);
             resetEventHandlers(fragment);
             return fragment;
           }
@@ -759,10 +762,13 @@
             if (html) {
               callOn(html, 'remove');
             }
-            const htmlChildren = Array.from(getOn(doc, 'childNodes')).filter(
-              (node) => nodeTypeOf(node) !== Node.DOCUMENT_TYPE_NODE,
-            );
-            fragment.append(...htmlChildren);
+            for (let node = firstChildOf(doc); node; ) {
+              const next = nextSiblingOf(node);
+              if (nodeTypeOf(node) !== Node.DOCUMENT_TYPE_NODE) {
+                appendChildOn(fragment, node);
+              }
+              node = next;
+            }
             resetEventHandlers(fragment);
             return fragment;
           }
@@ -964,7 +970,7 @@
       }
       const fragment = callOn(document, 'createDocumentFragment');
       if (root) {
-        fragment.append(...getOn(root, 'childNodes'));
+        moveChildNodes(root, fragment);
       }
       // Scripts need to be re-created, so they will execute:
       const scripts = Array.from(fragment.querySelectorAll('script'));
