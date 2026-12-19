@@ -96,7 +96,7 @@
     return embedderOptions ? name in embedderOptions : hasWindowOption(name);
   }
   window.xsltPolyfillInstalled = true;
-  const xsltPolyfillVersion = '1.0.38';
+  const xsltPolyfillVersion = '1.0.40';
   window.xsltPolyfillVersion = xsltPolyfillVersion;
   let polyfillReadyPromiseResolve;
   let polyfillReadyPromiseReject;
@@ -266,8 +266,16 @@
       wasmLoadStarted = true;
       // Emscripten builds the module on the object passed to the factory.
       // fetch_and_load_document (in transform.c) uses decodeXmlBytes and
-      // preprocessedStylesheets from it.
-      const moduleArg = { decodeXmlBytes, preprocessedStylesheets };
+      // preprocessedStylesheets from it. onRuntimeInitialized runs
+      // synchronously in the default build (-s WASM_ASYNC_COMPILATION=0),
+      // allowing synchronous XSLTProcessor methods to load Wasm on first use.
+      const moduleArg = {
+        decodeXmlBytes,
+        preprocessedStylesheets,
+        onRuntimeInitialized() {
+          initializeWasmModule(moduleArg);
+        },
+      };
       createXSLTTransformModule(moduleArg)
         .then(initializeWasmModule)
         .catch((err) => {

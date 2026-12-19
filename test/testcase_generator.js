@@ -3035,6 +3035,35 @@ const testCases = [
         </xsl:template>
     </xsl:stylesheet>`,
   },
+  {
+    name: 'CDATA merged with adjacent text nodes',
+    extraFiles: {
+      'CDATA_merged_with_adjacent_text_nodes_ext.xml':
+        '<ext>\n  <![CDATA[<p v="2"/>]]>\n</ext>',
+    },
+    xml: `<?xml version="1.0"?>
+        <?xml-stylesheet type="text/xsl" href="{{XSL_HREF}}"?>
+        <root>
+            {{SCRIPT_INJECTION_LOCATION}}
+            <raw>
+                <![CDATA[<param k="1"/>]]>
+            </raw>
+        </root>`,
+    xsl: `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+        <xsl:output method="html"/>
+        <xsl:template match="/">
+            <xsl:variable name="ext" select="document('./CDATA_merged_with_adjacent_text_nodes_ext.xml')/ext"/>
+            <xsl:choose>
+                <xsl:when test="count(/root/raw/text()) = 1 and normalize-space(/root/raw/text()) = '&lt;param k=&quot;1&quot;/&gt;' and count($ext/text()) = 1 and normalize-space($ext/text()) = '&lt;p v=&quot;2&quot;/&gt;'">
+                    <div id="target" style="color:green">PASS</div>
+                </xsl:when>
+                <xsl:otherwise>
+                    <div id="target" style="color:red">FAIL: count=<xsl:value-of select="count(/root/raw/text())"/> text=[<xsl:value-of select="normalize-space(/root/raw/text())"/>] extCount=<xsl:value-of select="count($ext/text())"/> extText=[<xsl:value-of select="normalize-space($ext/text())"/>]</div>
+                </xsl:otherwise>
+            </xsl:choose>
+        </xsl:template>
+    </xsl:stylesheet>`,
+  },
 ];
 
 const fs = require('fs');

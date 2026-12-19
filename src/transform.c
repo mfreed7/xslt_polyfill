@@ -515,7 +515,7 @@ static xmlDocPtr docLoader(const xmlChar *URI, xmlDictPtr dict, int options,
       xmlDictReference(dict);
     }
     doc = xmlCtxtReadMemory(pctxt, content, strlen(content), url, "UTF-8",
-                            XML_PARSE_HUGE);
+                            XML_PARSE_HUGE | XML_PARSE_NOCDATA);
     xmlFreeParserCtxt(pctxt);
   }
   if (!doc) {
@@ -750,7 +750,10 @@ char *transform(const char *xml_content, int xml_len, const char *xslt_content,
   xsltSetGenericErrorFunc(NULL, buffer_generic_error);
 
   // Parse the input strings into libxml2 documents using their known length.
-  xml_doc = xmlReadMemory(xml_content, xml_len, "xml", "UTF-8", XML_PARSE_HUGE);
+  // XML_PARSE_NOCDATA merges CDATA sections into adjacent text nodes, matching
+  // the XPath 1.0 data model and native browser XSLT.
+  xml_doc = xmlReadMemory(xml_content, xml_len, "xml", "UTF-8",
+                          XML_PARSE_HUGE | XML_PARSE_NOCDATA);
   if (xml_doc == NULL) {
     printf("XSLT Transformation Error: Failed to parse XML document.\n");
     goto cleanup;
