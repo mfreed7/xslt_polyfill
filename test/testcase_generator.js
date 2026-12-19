@@ -1020,6 +1020,36 @@ const testCases = [
         </body>`,
   },
   {
+    name: 'transformToFragment explicit XML output preserves case in an HTML target',
+    html: `
+        <!DOCTYPE html>
+        <body>
+        {{SCRIPT_INJECTION_LOCATION}}
+        <div id="target" style="color:red">INIT</div>
+        <script>
+        window.onload = () => {
+            const xml = '<input/>';
+            const xsl = \`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:output method="xml"/>
+                <xsl:template match="/">
+                    <field optionsXML="ok"/>
+                </xsl:template>
+                </xsl:stylesheet>\`;
+            ${UTILITIES}
+            const {xsltProcessor, xmlDoc} = initProcessor(xml, xsl);
+            const fragment = xsltProcessor.transformToFragment(xmlDoc, document);
+            const field = fragment.firstElementChild;
+            setResult(
+                field?.namespaceURI === null &&
+                field.ownerDocument === document &&
+                field.attributes.getNamedItem('optionsXML')?.value === 'ok' &&
+                field.attributes.getNamedItem('optionsxml') === null,
+                field ? field.namespaceURI + ' [' + field.getAttributeNames().join(', ') + ']' : 'missing');
+        };
+        </script>
+        </body>`,
+  },
+  {
     name: 'Direct XSL Loading',
     xml: `<?xml version="1.0" encoding="UTF-8"?>
         <?xml-stylesheet type="text/xsl" href="#"?>
@@ -2086,7 +2116,7 @@ const testCases = [
                 processor.importStylesheet(xsl);
                 const source = new DOMParser().parseFromString('<x/>', 'application/xml');
                 const htmlOwner = document.implementation.createHTMLDocument('');
-                // Explicit XML output from this XHTML page remains XML even for an HTML owner.
+                // Explicit XML output remains XML even for an HTML owner.
                 for (const owner of [document, htmlOwner]) {
                     const fragment = processor.transformToFragment(source, owner);
                     const el = fragment.firstElementChild;
@@ -2097,6 +2127,18 @@ const testCases = [
                             (el ? el.namespaceURI + ' ' + el.outerHTML : 'no element');
                         return;
                     }
+                }
+                // Without <xsl:output method>, an HTML owner defaults to HTML output even from an XHTML page.
+                const defaultXsl = new DOMParser().parseFromString('<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"><p optionsXML="ok">hi</p></xsl:template></xsl:stylesheet>', 'application/xml');
+                const defaultProcessor = new XSLTProcessor();
+                defaultProcessor.importStylesheet(defaultXsl);
+                const htmlFrag = defaultProcessor.transformToFragment(source, htmlOwner);
+                const htmlEl = htmlFrag.firstElementChild;
+                if (htmlEl?.localName !== 'p' || htmlEl.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
+                    htmlEl.ownerDocument !== htmlOwner || htmlEl.getAttribute('optionsXML') !== 'ok') {
+                    target.textContent = 'FAIL default htmlOwner: ' +
+                        (htmlEl ? htmlEl.namespaceURI + ' [' + htmlEl.getAttributeNames().join(', ') + ']' : 'no element');
+                    return;
                 }
                 target.style.color = 'green';
                 target.textContent = 'PASS';

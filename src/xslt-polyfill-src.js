@@ -247,7 +247,11 @@
         return;
       }
       WasmModule = Module;
-      const args = ['transform', 'number', ['number', 'number', 'number', 'number', 'number', 'number', 'number']];
+      const args = [
+        'transform',
+        'number',
+        ['number', 'number', 'number', 'number', 'number', 'number', 'number', 'number'],
+      ];
       wasm_transform = Module.cwrap(...args, { async: false });
       wasm_transform_async = Module.cwrap(...args, { async: true });
       wasm_free = Module._free;
@@ -421,7 +425,15 @@
     const textEncoder = new TextEncoder();
     const textDecoder = new TextDecoder();
 
-    function transformXmlWithXslt(xmlContent, xsltContent, parameters, xsltUrl, allowAsync, buildPlainText) {
+    function transformXmlWithXslt(
+      xmlContent,
+      xsltContent,
+      parameters,
+      xsltUrl,
+      allowAsync,
+      buildPlainText,
+      defaultHtml = false,
+    ) {
       loadWasmModule();
       if (!wasm_transform || !WasmModule) {
         throw new Error(
@@ -533,6 +545,7 @@
           paramsPtr,
           xsltUrlPtr,
           mimeTypePtr,
+          defaultHtml ? 1 : 0,
         );
 
         if (!allowAsync && WasmModule.Asyncify && WasmModule.Asyncify.state === 1 /* Suspending */) {
@@ -701,6 +714,7 @@
           this.#stylesheetBaseUrl,
           /*allowAsync*/ false,
           /*buildPlainText*/ false,
+          /*defaultHtml*/ !isXmlDocument(document),
         );
         const fragment = callOn(document, 'createDocumentFragment');
         switch (mimeType) {
@@ -708,17 +722,11 @@
             fragment.append(content);
             return fragment;
           case 'application/xml': {
-            // Keep the legacy HTML-page fallback only for HTML-owned fragments.
-            const useHtmlFallback = !isXml && !isXmlDocument(document);
             // It's legal for XML content to contain multiple sibling root
             // elements in transformToFragment, so wrap the content in one.
             const fakeRoot = `rootelementforparsing`;
-            const ns = useHtmlFallback ? ` xmlns="http://www.w3.org/1999/xhtml"` : '';
-            const doc = new DOMParser().parseFromString(`<${fakeRoot}${ns}>${content}</${fakeRoot}>`, mimeType);
+            const doc = new DOMParser().parseFromString(`<${fakeRoot}>${content}</${fakeRoot}>`, mimeType);
             const rootNode = callOn(doc, 'querySelector', fakeRoot);
-            if (useHtmlFallback) {
-              lowercaseHtmlAttributes(rootNode);
-            }
             fragment.append(...getOn(rootNode, 'childNodes'));
             resetEventHandlers(fragment);
             return fragment;
